@@ -93,6 +93,107 @@ optimization). Only A and C gave exact results on every case they finished.
 inputs with their peak memory. It can time any other program that takes the
 same arguments: `./test/bench.py us=./calc them=../other/calc`.
 
+## Data structures
+
+The design idea I am most attached to: the number types follow the
+mathematics. A signed integer (an element of Z) is a sign and a natural
+number (an element of N), and a natural number is nothing more than an
+address and a length over an array of limbs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/number-in-memory-dark.svg">
+  <img src="docs/number-in-memory-light.svg" alt="Diagram of one number in memory: a t_big_integer holds a sign, the limb base, a capacity and a t_big_natural, which is an address and a length over three limbs, most significant first. A view covers the two low limbs with another address and length, without a copy." width="760">
+</picture>
+
+- **`t_big_natural`**: a pointer to limbs and a count, most significant
+  limb first. It can be written.
+- **`t_big_natural_view_only`**: the same pair, read-only. An algorithm
+  reads its operands through views and writes its result through a
+  `t_big_natural`, so the compiler rejects a write into an operand.
+- **A part of a number is another pair**: cutting a number in two, as
+  Karatsuba, Toom-3 and Burnikel-Ziegler do at every level, is only an
+  address and a length. No limb is copied.
+- **`t_big_integer`**: the sign, the natural number, the limb base B and
+  the capacity of the array. It is opaque outside the number module, which
+  only exposes functions. A number that fits in one limb keeps it inside the
+  struct (`own_limb`) and needs no array.
+
+The layers above the numbers have one shape each, so adding an algorithm
+does not touch the others:
+
+```mermaid
+classDiagram
+    direction LR
+    class t_operation {
+        result
+        left
+        right
+        operator
+    }
+    class t_operator {
+        max_len()
+        sign()
+        write_limbs()
+    }
+    class t_algorithm {
+        name
+        enabled
+        fits()
+        need()
+        run()
+    }
+    class t_task {
+        limb_base
+        left
+        right
+        result
+        work
+    }
+    class t_big_integer {
+        abs
+        sign
+        limb_base
+        limb_capacity
+        own_limb
+        recycler_link
+    }
+    class t_big_natural {
+        limbs
+        limb_count
+    }
+    class t_big_natural_view_only {
+        limbs, read-only
+        limb_count
+    }
+    t_operation --> t_operator : which operator
+    t_operation --> t_big_integer : operands and result
+    t_operator ..> t_algorithm : picks the first that fits
+    t_algorithm ..> t_task : runs on
+    t_task *-- t_big_natural_view_only : left and right
+    t_task *-- t_big_natural : result and work
+    t_big_integer *-- t_big_natural : abs
+```
+
+- **`t_operator`** (addition, multiplication, division, modulo): three
+  functions that give the maximal length of the result, its sign, and its
+  limbs. Signs are settled here, so the algorithms only see natural numbers.
+- **`t_algorithm`**: a name, a build switch, `fits` (does it suit these
+  lengths), `need` (how many scratch limbs) and `run`. The operator
+  reserves the scratch memory once; an algorithm of multiplication never
+  allocates.
+- **`t_task`**: what an algorithm reads and writes: two views, a result and
+  a work area.
+
+Memory follows the lifetime of the objects:
+
+- **Pool** (`t_pool`): the tokens, their list nodes and the tree nodes all
+  die together, so they are cut one after the other out of large blocks and
+  freed at once.
+- **Recycler** (`t_recycler`): a number that is no longer used is kept for
+  the next request instead of being freed. The reserve costs no memory: the
+  unused number's own `recycler_link` field holds the address of the next
+  one, so storing or taking back a number is a single step.
+
 ## Algorithms
 
 How the program picks an algorithm:
