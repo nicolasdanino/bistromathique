@@ -13,6 +13,16 @@ $ printf '3+6*(2-1)' | ./calc 0123456789 '()+-*/%' 9
 9
 ```
 
+## At a glance
+
+| | |
+|---|---|
+| **Speed** | 1 M × 1 M digits multiplied in 0.585 s; 2 M / 1 M digits divided in 1.542 s |
+| **Against 5 public implementations** | the only one to finish every benchmark case, with exact results |
+| **Tests** | 1,708 unit test runs and 922 end-to-end checks across 15 build configurations |
+| **Coverage** | no line of `src/` left unexecuted |
+| **Size** | 45 source files, 283 functions, plain C89, four libc calls |
+
 ## How it was built
 
 I directed an AI coding agent (Claude, by Anthropic) through the design,
@@ -23,6 +33,19 @@ to fix after each audit, and asking for proof (tests, measurements) before
 accepting a claim.
 
 ## Performance against other public implementations
+
+The two charts show how the time grows with the size of the numbers; the
+full table follows.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bench-multiplication-dark.svg">
+  <img src="docs/bench-multiplication-light.svg" alt="Line chart, log scale: multiplication time against operand size, from 1,000 to 1 million digits. This project stays under 0.6 s; the other implementations reach the 15 s limit by 100,000 digits." width="760">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bench-division-dark.svg">
+  <img src="docs/bench-division-light.svg" alt="Line chart, log scale: division time against divisor size. This project takes 0.004 s at 10,000 digits, where the fastest other exact implementation takes about 5 s." width="760">
+</picture>
 
 Times in seconds, lower is better. Each column is a public GitHub
 implementation of the same Epitech subject, built with its own Makefile.
@@ -71,6 +94,31 @@ inputs with their peak memory. It can time any other program that takes the
 same arguments: `./test/bench.py us=./calc them=../other/calc`.
 
 ## Algorithms
+
+How the program picks an algorithm:
+
+```mermaid
+flowchart LR
+    M["a × b"] --> M1{"one limb each?"}
+    M1 -- yes --> MN["native arithmetic"]
+    M1 -- no --> M2{"very unequal lengths?"}
+    M2 -- yes --> MB["block multiplication"]
+    M2 -- no --> M3{"shorter operand"}
+    M3 -- "under 32 limbs" --> MS["schoolbook"]
+    M3 -- "32 to 191 limbs" --> MK["Karatsuba"]
+    M3 -- "192 limbs or more" --> MT["Toom-3"]
+
+    D["a / b"] --> D1{"quotient at most 4?"}
+    D1 -- yes --> DR["repeated subtraction"]
+    D1 -- no --> D2{"quotient much shorter than divisor?"}
+    D2 -- yes --> DQ["short-quotient division"]
+    D2 -- no --> D3{"long divisor and long quotient?"}
+    D3 -- yes --> DB["Burnikel-Ziegler"]
+    D3 -- no --> DK["Knuth Algorithm D"]
+```
+
+The diagram is a summary; the exact conditions are in the table of
+algorithms in the source.
 
 - **Limbs in base b^k**: a number is stored in limbs of k digits of the
   user's base (9 decimal digits per limb with a 64-bit `unsigned long`); k is
