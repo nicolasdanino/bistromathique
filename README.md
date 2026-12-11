@@ -221,6 +221,11 @@ flowchart LR
     P -- "actions" --> S["compute at once<br/>on a stack<br/>(EVAL=stream, default)"]
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-three-ways-dark.svg">
+  <img src="docs/eval-three-ways-light.svg" alt="Three ways to evaluate 2+3*4: a tree with + at the root and * below it; the tokens reordered as 2 3 4 * + and then evaluated on a stack; and the stream mode, which pushes 2, 3 and 4, replaces 3 and 4 with 12, then 2 and 12 with 14." width="760">
+</picture>
+
 All three are compiled in, and a build option chooses the default:
 
 - **Tree** (`make EVAL=tree`): the tokens, then an abstract syntax tree,
@@ -234,6 +239,11 @@ All three are compiled in, and a build option chooses the default:
 
 The three give the same result, and the tests run in each mode. Stream is
 the default because it measured best:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eval-modes-dark.svg">
+  <img src="docs/eval-modes-light.svg" alt="Bar charts for 1,000,000 terms: time is 0.030 s for stream, 0.082 s for RPN and 0.144 s for tree; peak memory is 17 MB, 97 MB and 181 MB." width="760">
+</picture>
 
 | Expression | Stream | RPN | Tree |
 |---|---|---|---|
