@@ -194,6 +194,70 @@ Memory follows the lifetime of the objects:
   unused number's own `recycler_link` field holds the address of the next
   one, so storing or taking back a number is a single step.
 
+## Parsing and evaluation
+
+One parser, three ways to use what it finds. The parser reads the grammar
+
+```
+expr    := term   (additive term)*
+term    := factor (multiplicative factor)*
+factor  := unary factor | primary
+primary := '(' expr ')' | number
+```
+
+without recursion: one loop and an explicit stack of waiting operators
+(Dijkstra's shunting-yard). It announces each step in the order of Reverse
+Polish Notation: `2+3*4` gives `2`, `3`, `4`, `*`, `+`. What happens at
+each step is not the parser's business: it calls two actions, `on_number`
+and `on_operator`, in the way yacc and bison call semantic actions.
+
+```mermaid
+flowchart LR
+    X["expression text"] --> L["lexer"]
+    L -- "list of tokens" --> P["parser<br/>one loop, one operator stack"]
+    L -- "tokens on demand" --> P
+    P -- "actions" --> T["build a tree,<br/>then walk it<br/>(EVAL=tree)"]
+    P -- "actions" --> R["reorder the tokens in RPN,<br/>then evaluate on a stack<br/>(EVAL=rpn)"]
+    P -- "actions" --> S["compute at once<br/>on a stack<br/>(EVAL=stream, default)"]
+```
+
+All three are compiled in, and a build option chooses the default:
+
+- **Tree** (`make EVAL=tree`): the tokens, then an abstract syntax tree,
+  then its evaluation.
+- **Reverse Polish Notation** (`make EVAL=rpn`): the list nodes of the
+  tokens are moved into RPN order, with no new allocation, then evaluated
+  on a stack.
+- **Stream** (`make EVAL=stream`, the default): no token is kept. The
+  lexer gives tokens on demand; a first pass checks the syntax alone, with
+  two variables and no stack, and a second pass computes.
+
+The three give the same result, and the tests run in each mode. Stream is
+the default because it measured best:
+
+| Expression | Stream | RPN | Tree |
+|---|---|---|---|
+| 1,000,000 terms `123+123+...` (4.0 MB) | **0.030 s, 17 MB** | 0.082 s, 97 MB | 0.144 s, 181 MB |
+| 200,000 times `(12*34-5)*(6+7)` (3.2 MB) | **0.043 s, 20 MB** | 0.119 s, 132 MB | 0.172 s, 186 MB |
+
+Measured in December 2026 on a Linux x86-64 cloud machine: wall-clock time,
+best of five runs, and peak resident memory.
+
+A few details of the parser:
+
+- **One table describes the operators** (`parser_rules.c`): the precedence
+  of each and whether it can be unary. A unary operator binds tighter than
+  any binary one, so `-2*3` is `(-2)*3`; only the parser can tell a unary
+  minus from a binary one.
+- **A run of identical parentheses is a single token**: `((((` waits on the
+  stack as one entry that counts four levels.
+- **The value stack holds small numbers directly**: a value that fits in
+  one limb stays in the stack (16 bytes) instead of becoming a big number,
+  and `huge + small` is written into the huge number in place.
+- **Errors**: the first error is recorded with the token where it was
+  found, and the stream mode's syntax pass reports the same errors at the
+  same places as the full parser.
+
 ## Algorithms
 
 How the program picks an algorithm:
