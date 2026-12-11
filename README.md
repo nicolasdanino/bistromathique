@@ -1,0 +1,208 @@
+# Bistromathique
+
+An infinite-precision integer calculator in C. It reads an arithmetic
+expression written in any base (2 to 248 symbols, chosen by the user) with
+any set of operator symbols, and prints the exact result, however many
+digits it has. It was originally an EPITECH first-year project (2009); this
+is a complete rebuild done in 2026, from the same subject, with the same
+constraints: plain C89, only `malloc`, `free`, `read` and `write` from the
+C library, and the Epitech coding norm of the time.
+
+```
+$ printf '3+6*(2-1)' | ./calc 0123456789 '()+-*/%' 9
+9
+```
+
+## How it was built
+
+I directed an AI coding agent (Claude, by Anthropic) through the design,
+implementation, testing and audits of this project. I did not write the code
+by hand. My role was the one of a technical lead: setting the goals and
+constraints, choosing between designs, reviewing the results, deciding what
+to fix after each audit, and asking for proof (tests, measurements) before
+accepting a claim.
+
+## Performance against other public implementations
+
+Times in seconds, lower is better. Each column is a public GitHub
+implementation of the same Epitech subject, built with its own Makefile.
+
+| Case (digits) | This project | A | B | C (2014) | C (2017) | D | E |
+|---|---|---|---|---|---|---|---|
+| Addition 10,000 + 10,000 | **0.003** | 0.010 | wrong | 0.008 | 0.003 | 0.287 | 0.004 |
+| Addition 1 M + 1 M | **0.016** | 0.609 | wrong | 0.586 | 0.099 | wrong | 0.175 |
+| Multiplication 1,000 × 1,000 | **0.002** | 0.355 | wrong | 0.015 | 0.015 | > 15 | 0.030 |
+| Multiplication 10,000 × 10,000 | **0.003** | > 15 | wrong | 1.667 | 1.802 | not run | 3.472 |
+| Multiplication 100,000 × 100,000 | **0.024** | not run | wrong | > 15 | > 15 | not run | > 15 |
+| Multiplication 1 M × 1 M | **0.585** | not run | wrong | not run | not run | not run | not run |
+| Division 2,000 / 1,000 | **0.002** | > 15 | wrong | 0.055 | 0.054 | > 15 | wrong |
+| Division 20,000 / 10,000 | **0.004** | not run | wrong | 5.325 | 5.049 | not run | wrong |
+| Division 2 M / 1 M | **1.542** | not run | wrong | not run | not run | not run | wrong |
+| 100,000 terms `123+123+...` | **0.007** | 0.044 | wrong | 0.046 | 0.025 | wrong | > 15 |
+| Base 16: multiplication 10,000 × 10,000 | **0.003** | > 15 | wrong | 1.796 | 1.824 | not run | 4.720 |
+
+Columns A to E are five public repositories (C holds two versions, 2014 and
+2017). They are not named here: the point is the comparison, not the
+authors.
+
+**Method.** Measured in September 2026, on one Linux x86-64 cloud machine,
+all programs on the same inputs. The operands are random decimal numbers
+drawn from a fixed seed. Each expression is given on standard input, with
+its length in bytes as the size argument, base `0123456789` and operators
+`()+-*/%`, as the subject defines. Each case is run once; the time is wall
+clock, process start included, with a limit of 15 seconds. Every output is
+compared byte for byte with Python's exact integers up to 100,000 digits; for
+the 1-million-digit cases, with this project's output, which `make test-big`
+checks against Python separately, up to 2 million digits.
+
+- **wrong**: the program printed a result that differs from the exact one.
+  B computes with machine integers, which overflow from about 19 digits; D
+  reads its input with a single `read`, so inputs above 64 KB are cut; E's
+  division is wrong at every size tried.
+- **> 15**: stopped at the 15-second limit.
+- **not run**: skipped, because the same operation already exceeded the limit
+  at a smaller size.
+
+This project was built with its default options (`-O2`, link-time
+optimization). Only A and C gave exact results on every case they finished.
+
+`make bench` runs this project's own benchmark (`test/bench.py`): about twenty
+inputs with their peak memory. It can time any other program that takes the
+same arguments: `./test/bench.py us=./calc them=../other/calc`.
+
+## Algorithms
+
+- **Limbs in base b^k**: a number is stored in limbs of k digits of the
+  user's base (9 decimal digits per limb with a 64-bit `unsigned long`); k is
+  computed at startup from the real type sizes, so no product can overflow.
+- **Schoolbook multiplication with deferred carries**: the products of a
+  column are summed and cut into limb and carry only when the sum could
+  overflow, one division per column instead of one per product.
+- **Karatsuba multiplication**: from 32 limbs, three half-size products
+  instead of four.
+- **Toom-3 multiplication**: from 192 limbs with balanced operands, five
+  third-size products instead of nine.
+- **Block multiplication**: unbalanced operands are cut into blocks the size
+  of the shorter one.
+- **Knuth's long division (Algorithm D)**: with normalization, for short
+  divisors and as the fallback.
+- **Burnikel-Ziegler recursive division**: for a long divisor and a long
+  quotient, so that division benefits from fast multiplication.
+- **Short-quotient division**: when the quotient is much shorter than the
+  divisor, estimate it from the top limbs, then correct with one
+  multiplication.
+- **Division by repeated subtraction**: when the quotient is at most 4.
+- **One-pass operator-precedence evaluation**: no recursion on the depth of
+  the expression; a run of identical parentheses is a single token, so a
+  million nested parentheses take a few milliseconds.
+- **In-place addition**: `huge + small` only touches the limbs the carry
+  reaches.
+- **Native arithmetic** for one-limb operands, small values kept inside the
+  number structure, and an arena allocator with a recycler of numbers.
+
+Each algorithm has a build switch (for example `make TOOM=0` or `make BZ=0`),
+so its effect can be measured, and the choice of algorithm is written once,
+as a table of algorithms with their conditions.
+
+## Quality
+
+- **Tests**: 114 unit tests and 64 end-to-end checks of the program in the
+  default build. `make test-all` runs them in 15 build configurations (the
+  algorithm switches, the evaluation modes, the three subject versions):
+  1,708 unit test runs and 922 end-to-end checks, all passing. `make
+  test-big` adds 18 cases up to 2 million digits, checked against Python.
+- **Differential fuzzers** (`make fuzz`): four fuzzers compare the program
+  with Python on thousands of random expressions, bases and lengths.
+- **Fault injection**: every memory allocation is made to fail once, in turn;
+  the program must report the error and leak nothing.
+- **Sanitizers**: `make sanitize` runs the unit tests and the fuzzers under
+  AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Coverage**: `test/coverage.sh` measures line coverage; the union of its
+  four build profiles leaves no line of `src/` unexecuted.
+- **Meta-test of the verification tools**: `make check-tools` (also run by
+  `make test-all`) gives each of the 8 checking tools a deliberate fault (a
+  calculator that prints 0, a missing binary, a compiler that fails, an
+  output with an extra newline) and requires each one to fail. A check that
+  cannot fail proves nothing.
+- **Norm and allowed functions**: `make norm` checks the coding norm on the
+  program and on the tests; a symbol check confirms the binary calls only
+  `malloc`, `free`, `read` and `write`.
+- **Two external audits** (September 2026), each done by an AI reviewer
+  that did not take part in the development, from the same written audit
+  brief, on the full source:
+  - **First audit, 69/100.** Found build options that did not do what they
+    said (the 32-bit simulation was inactive, Toom-3 was bypassed when
+    Karatsuba was off), fuzzers that always reported success, size
+    computations that could overflow in the allocators, write errors that
+    still exited with code 0, a buffer overflow in a test, and the norm
+    deviation described below.
+  - **Second audit, 80/100.** Concluded that the architecture is sound and
+    does not need a rewrite. Found a freed pointer still being compared
+    (undefined behavior, with no visible effect), a carry that could
+    overflow on a true 32-bit build with the fast algorithms off,
+    verification scripts that could pass falsely (a missing binary, a failed
+    compilation, ignored exit codes), and an in-place addition that accepted
+    numbers in different bases.
+
+  The findings of both audits were fixed, with a test that fails on the old
+  behavior wherever one could be written, except the accepted norm deviation
+  and the second audit's longer-term suggestions (a run on real 32-bit
+  hardware, a guided reading path for first-year students).
+
+## Known limits and the norm deviation
+
+- **Integers only**: `+`, `-`, `*`, `/`, `%` and parentheses. Division
+  truncates toward zero and the remainder takes the sign of the dividend, as
+  in C.
+- **Slower than GMP on very large numbers**: multiplication stops at Toom-3
+  and division at Burnikel-Ziegler (no FFT, no Newton iteration). Measured
+  during development against the GNU multiple precision library: about 2.3
+  times slower for a 1 M × 1 M multiplication and about 7 times slower for a
+  2 M / 1 M division.
+- **32-bit platforms** are simulated (`make NARROW=1`), never tested on real
+  32-bit hardware.
+- **Symbols are bytes**: the base and the operators are read byte by byte,
+  with no UTF-8 decoding.
+- **The whole expression is read into memory**, and its size must be given
+  exactly, as the subject requires.
+- **Epitech norm.** The code follows the Epitech norm of the time (25 lines
+  and 4 parameters per function, 80 columns, no comment inside functions, one
+  declaration per line, GNU indentation, and so on), checked by
+  `test/check_norm.py`, with one deliberate deviation: **more than 5
+  functions per file**. 27 of the 45 source files exceed that limit (up to 20
+  functions in `algo_burnikel_ziegler.c`), 283 functions in all. 146 of them
+  are `static`; splitting the files would force many of them to become
+  public, widening internal interfaces to satisfy a layout rule. Each file
+  keeps one module or one algorithm whole. The second audit agreed that the
+  split is not a priority.
+
+## Build and run
+
+**Linux.** A C compiler (`gcc`), `make`, and for the tests Python 3 and
+`bash`.
+
+```
+make                      # builds ./calc
+printf '101*11' | ./calc 01 '()+-*/%' 6        # base 2: prints 1111
+make test                 # unit tests, end-to-end checks, norm, symbols
+make test-all             # the same in 15 configurations, then check-tools
+make test-big             # up to 2 million digits, against Python
+make fuzz                 # differential fuzzers
+make sanitize             # tests and fuzzers under ASan and UBSan
+make bench                # benchmark
+```
+
+The arguments are `base operators size`: the symbols of the base (from the
+digit 0 up), the seven operator symbols in the order `()+-*/%`, and the
+length of the expression in bytes, which is read on standard input. `make
+SUBJECT=2017` and `make SUBJECT=42` build the argument layout, messages and
+exit codes of those later versions of the subject.
+
+**Windows.** Not supported natively: the program and its tests use POSIX
+calls (`read`, `write`, `fork`, `waitpid`). Use WSL 2 with a Linux
+distribution such as Ubuntu, install `gcc`, `make` and `python3`, and run the
+commands above. A native build with MinGW or MSVC has not been tried.
+
+## License
+
+MIT, see `LICENSE`.

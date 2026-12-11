@@ -1,0 +1,24 @@
+# Build outputs
+*.o
+/calc
+/calc_plain
+/unit_tests
+/.build_flags
+
+# Coverage (test/coverage.sh)
+/coverage/
+*.gcda
+*.gcno
+*.gcov
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors and systems
+*~
+\#*\#
+.*.swp
+.DS_Store
+.vscode/
+.idea/
